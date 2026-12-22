@@ -186,21 +186,6 @@ int aosl_hal_sk_set_dscp(aosl_fd_t sockfd, enum aosl_socket_domain domain, uint8
     return 0;
 }
 
-#include "lwip.h"
-
-int aosl_hal_sk_get_local_ip(aosl_sockaddr_t *addr)
-{
-    char ip_str[32] = {0};
-    // Use WIFI_NETIF as default for AC79 IoT SDK
-    Get_IPAddress(WIFI_NETIF, ip_str);
-    if (ip_str[0] == '\0' || strcmp(ip_str, "0.0.0.0") == 0) {
-        return -1;
-    }
-    addr->sa_family = AOSL_AF_INET;
-    aosl_inet_addr_from_string(&addr->sin_addr, ip_str);
-    return 0;
-}
-
 int aosl_hal_sk_get_sockname(int sockfd, aosl_sockaddr_t *addr)
 {
 	struct sockaddr_in com_addr = {0};

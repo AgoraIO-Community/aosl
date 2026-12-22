@@ -677,6 +677,9 @@ static void ____target_q_del_fd (const aosl_ts_t *queued_ts_p, aosl_refobj_t rob
 	UNUSED (argc);
 
 	*err_p = __q_del_f (THIS_MPQ (), f);
+	/* Stop an in-flight read loop if its callback detached this fd. */
+	if (*err_p == 0)
+		iofd_fobj (f)->fd = AOSL_INVALID_FD;
 }
 
 static int __iofd_del (aosl_fd_t fd)

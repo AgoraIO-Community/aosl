@@ -169,7 +169,13 @@ int aosl_hal_sk_set_dscp(aosl_fd_t sockfd, enum aosl_socket_domain domain, uint8
 		optname = IP_TOS;
 		break;
 	case AOSL_AF_INET6:
+#if LWIP_IPV6 && defined(IPV6_TCLASS)
+		level = IPPROTO_IPV6;
+		optname = IPV6_TCLASS;
+		break;
+#else
 		return AOSL_HAL_RET_EHAL;
+#endif
 	default:
 		return AOSL_HAL_RET_EHAL;
 	}
@@ -279,6 +285,9 @@ int aosl_hal_sk_sendto(int sockfd, const void *buffer, size_t length, int flags,
 	int ret = lwip_sendto(sockfd, buffer, length, flags, n_dest_addr, addrlen);
 	if (ret < 0) {
 		int orig_errno = errno;
+		/* ESP-IDF reports ENOMEM when the network driver runs out of TX buffers. */
+		if (orig_errno == ENOMEM || orig_errno == ENOBUFS)
+			return AOSL_HAL_RET_EAGAIN;
 		ret = aosl_hal_errno_convert(orig_errno);
 		if (ret == AOSL_HAL_RET_EHAL) {
 			AOSL_LOG_ERR("sendto errno convert: %d -> %d", orig_errno, ret);
@@ -350,40 +359,6 @@ int aosl_hal_sk_set_nonblock(int sockfd)
 	return 0;
 }
 
-int aosl_hal_sk_get_local_ip(aosl_sockaddr_t *addr)
-{
-	esp_netif_ip_info_t ip_info = { 0 };
-	esp_netif_t *netif = NULL;
-	esp_netif_t *default_netif = NULL;
-	int min_prio = INT_MAX;
-
-	for (netif = esp_netif_next_unsafe(NULL); netif != NULL; netif = esp_netif_next_unsafe(netif)) {
-		int prio = esp_netif_get_route_prio(netif);
-		if (prio < min_prio) {
-			min_prio = prio;
-			default_netif = netif;
-		}
-	}
-	if (default_netif == NULL) {
-		default_netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
-	}
-	if (default_netif == NULL) {
-		default_netif = esp_netif_next_unsafe(NULL);
-	}
-	if (default_netif == NULL) {
-		return -1;
-	}
-
-	if (esp_netif_get_ip_info(default_netif, &ip_info) != ESP_OK) {
-		return -1;
-	}
-
-	addr->sa_family = AOSL_AF_INET;
-	addr->sa_port = 0;
-	addr->sin_addr = ip_info.ip.addr;
-	return 0;
-}
-
 int aosl_hal_sk_get_sockname(int sockfd, aosl_sockaddr_t *addr)
 {
 	struct sockaddr_in6 com_addr = { 0 };
@@ -436,3 +411,85 @@ int aosl_hal_gethostbyname(const char *hostname, aosl_sockaddr_t *addrs, int add
 
 	return count;
 }
+
+#if AOSL_HAL_HAVE_GETIFADDRS
+#include <hal/aosl_hal_memory.h>
+#include <string.h>
+
+static aosl_ifaddrs_t *aosl_hal_ifaddr_alloc (const char *name)
+{
+    struct ifaddr_node {
+        aosl_ifaddrs_t iface;
+        aosl_sockaddr_t address;
+    };
+    size_t name_size = strlen(name) + 1;
+    struct ifaddr_node *node = aosl_hal_calloc(1, sizeof(*node) + name_size);
+    if (node == NULL)
+        return NULL;
+    node->iface.ifa_name = (char *)(node + 1);
+    memcpy(node->iface.ifa_name, name, name_size);
+    node->iface.ifa_addr = &node->address;
+    return &node->iface;
+}
+
+void aosl_hal_freeifaddrs(aosl_ifaddrs_t *ifa)
+{
+    while (ifa != NULL) {
+        aosl_ifaddrs_t *next = ifa->ifa_next;
+        aosl_hal_free(ifa);
+        ifa = next;
+    }
+}
+
+/* Copy interface addresses on the TCP/IP task while the list is stable */
+static esp_err_t snapshot_interfaces(void *context)
+{
+    aosl_ifaddrs_t **tail = context;
+    for (esp_netif_t *iface = esp_netif_next_unsafe(NULL); iface; iface = esp_netif_next_unsafe(iface)) {
+        if (!esp_netif_is_netif_up(iface)) continue;
+        const char *name = esp_netif_get_ifkey(iface);
+        if (name == NULL) name = "";
+        esp_netif_ip_info_t ipv4;
+        if (esp_netif_get_ip_info(iface, &ipv4) == ESP_OK && ipv4.ip.addr) {
+            aosl_ifaddrs_t *entry = aosl_hal_ifaddr_alloc (name);
+            if (!entry) return ESP_ERR_NO_MEM;
+            entry->ifa_addr->sa_family = AOSL_AF_INET;
+            entry->ifa_addr->sin_addr = ipv4.ip.addr;
+            entry->ifa_flags = AOSL_IFF_RUNNING;
+            if (((const uint8_t *)&ipv4.ip.addr)[0] == 127) entry->ifa_flags |= AOSL_IFF_LOOPBACK;
+            *tail = entry;
+            tail = &entry->ifa_next;
+        }
+#if LWIP_IPV6
+        esp_ip6_addr_t ipv6[LWIP_IPV6_NUM_ADDRESSES];
+        int count = esp_netif_get_all_ip6(iface, ipv6);
+        for (int n = 0; n < count; ++n) {
+            static const uint8_t loopback[16] = {[15] = 1};
+            aosl_ifaddrs_t *entry = aosl_hal_ifaddr_alloc (name);
+            if (!entry) return ESP_ERR_NO_MEM;
+            entry->ifa_addr->sa_family = AOSL_AF_INET6;
+            memcpy(entry->ifa_addr->sin6_addr, ipv6[n].addr, sizeof(entry->ifa_addr->sin6_addr));
+            entry->ifa_flags = AOSL_IFF_RUNNING;
+            if (memcmp(entry->ifa_addr->sin6_addr, loopback, sizeof(loopback)) == 0)
+                entry->ifa_flags |= AOSL_IFF_LOOPBACK;
+            *tail = entry;
+            tail = &entry->ifa_next;
+        }
+#endif
+    }
+    return ESP_OK;
+}
+
+int aosl_hal_getifaddrs(aosl_ifaddrs_t **ifap)
+{
+    if (ifap == NULL) return -1;
+    *ifap = NULL;
+    aosl_ifaddrs_t *list = NULL;
+    if (esp_netif_tcpip_exec(snapshot_interfaces, &list) != ESP_OK) {
+        aosl_hal_freeifaddrs(list);
+        return -1;
+    }
+    *ifap = list;
+    return 0;
+}
+#endif

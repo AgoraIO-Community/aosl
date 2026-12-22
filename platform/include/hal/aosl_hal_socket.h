@@ -186,12 +186,34 @@ int aosl_hal_sk_write(aosl_fd_t sockfd, const void *buf, size_t count);
  */
 int aosl_hal_sk_set_nonblock(aosl_fd_t sockfd);
 
+#if AOSL_HAL_HAVE_GETIFADDRS
+enum {
+    AOSL_IFF_RUNNING = 1u << 0,
+    AOSL_IFF_LOOPBACK = 1u << 1,
+    AOSL_IFF_POINTOPOINT = 1u << 2
+};
+
+typedef struct aosl_ifaddrs {
+    struct aosl_ifaddrs *ifa_next;
+    char *ifa_name;
+    unsigned int ifa_flags;
+    aosl_sockaddr_t *ifa_addr;
+} aosl_ifaddrs_t;
+
 /**
- * @brief   get the local IP address of the default network interface
- * @param [out] addr pointer to aosl_sockaddr_t to store the local IP address
+ * @brief   collect local IPv4 and IPv6 interface addresses
+ * @param [out] ifap pointer to receive the list head, or NULL for an empty list or on error
  * @return 0 on success, < 0 on error
  */
-int aosl_hal_sk_get_local_ip(aosl_sockaddr_t *addr);
+int aosl_hal_getifaddrs(aosl_ifaddrs_t **ifap);
+
+/**
+ * @brief   release the interface address list allocated by this platform
+ * @param [in] ifa list head returned by aosl_hal_getifaddrs, or NULL
+ */
+void aosl_hal_freeifaddrs(aosl_ifaddrs_t *ifa);
+#endif
+
 
 /**
  * @brief   get the local address of a socket

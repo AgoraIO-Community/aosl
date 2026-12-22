@@ -392,61 +392,6 @@ int aosl_hal_sk_set_nonblock(aosl_fd_t sockfd) {
   return 0;
 }
 
-int aosl_hal_sk_get_local_ip(aosl_sockaddr_t *addr) {
-  ULONG family = AF_UNSPEC;
-  ULONG flags =
-    GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
-  ULONG size = 16 * 1024;
-  IP_ADAPTER_ADDRESSES *addrs = NULL;
-  IP_ADAPTER_ADDRESSES *adapter;
-  ULONG ret;
-
-  if (!addr) {
-    return -1;
-  }
-
-  addrs = (IP_ADAPTER_ADDRESSES *)HeapAlloc(GetProcessHeap(), 0, size);
-  if (!addrs) {
-    return -1;
-  }
-
-  ret = GetAdaptersAddresses(family, flags, NULL, addrs, &size);
-  if (ret == ERROR_BUFFER_OVERFLOW) {
-    HeapFree(GetProcessHeap(), 0, addrs);
-    addrs = (IP_ADAPTER_ADDRESSES *)HeapAlloc(GetProcessHeap(), 0, size);
-    if (!addrs) {
-      return -1;
-    }
-    ret = GetAdaptersAddresses(family, flags, NULL, addrs, &size);
-  }
-
-  if (ret != NO_ERROR) {
-    HeapFree(GetProcessHeap(), 0, addrs);
-    return -1;
-  }
-
-  for (adapter = addrs; adapter != NULL; adapter = adapter->Next) {
-    IP_ADAPTER_UNICAST_ADDRESS *ua;
-
-    if (adapter->IfType == IF_TYPE_SOFTWARE_LOOPBACK ||
-        adapter->OperStatus != IfOperStatusUp) {
-      continue;
-    }
-
-    for (ua = adapter->FirstUnicastAddress; ua != NULL; ua = ua->Next) {
-      if (ua->Address.lpSockaddr &&
-          ua->Address.lpSockaddr->sa_family == AF_INET) {
-        conv_addr_to_aosl(ua->Address.lpSockaddr, addr);
-        HeapFree(GetProcessHeap(), 0, addrs);
-        return 0;
-      }
-    }
-  }
-
-  HeapFree(GetProcessHeap(), 0, addrs);
-  return -1;
-}
-
 int aosl_hal_sk_get_sockname(aosl_fd_t sockfd, aosl_sockaddr_t *addr) {
   struct sockaddr_storage storage;
   int addrlen = (int)sizeof(storage);
@@ -510,3 +455,80 @@ int aosl_hal_gethostbyname(const char *hostname, aosl_sockaddr_t *addrs,
 
   return count;
 }
+
+#if AOSL_HAL_HAVE_GETIFADDRS
+#include <hal/aosl_hal_memory.h>
+#include <string.h>
+
+static aosl_ifaddrs_t *aosl_hal_ifaddr_alloc (const char *name)
+{
+    struct ifaddr_node {
+        aosl_ifaddrs_t iface;
+        aosl_sockaddr_t address;
+    };
+    size_t name_size = strlen(name) + 1;
+    struct ifaddr_node *node = aosl_hal_calloc(1, sizeof(*node) + name_size);
+    if (node == NULL)
+        return NULL;
+    node->iface.ifa_name = (char *)(node + 1);
+    memcpy(node->iface.ifa_name, name, name_size);
+    node->iface.ifa_addr = &node->address;
+    return &node->iface;
+}
+
+void aosl_hal_freeifaddrs(aosl_ifaddrs_t *ifa)
+{
+    while (ifa != NULL) {
+        aosl_ifaddrs_t *next = ifa->ifa_next;
+        aosl_hal_free(ifa);
+        ifa = next;
+    }
+}
+
+int aosl_hal_getifaddrs(aosl_ifaddrs_t **ifap)
+{
+    if (ifap == NULL) return -1;
+    *ifap = NULL;
+    aosl_ifaddrs_t *head = NULL;
+    aosl_ifaddrs_t **tail = &head;
+    ULONG size = 0;
+    IP_ADAPTER_ADDRESSES *list = NULL;
+    ULONG status = GetAdaptersAddresses(AF_UNSPEC, 0, NULL, NULL, &size);
+    while (status == ERROR_BUFFER_OVERFLOW) {
+        if (list) HeapFree(GetProcessHeap(), 0, list);
+        list = HeapAlloc(GetProcessHeap(), 0, size);
+        if (!list) return -1;
+        status = GetAdaptersAddresses(AF_UNSPEC, 0, NULL, list, &size);
+    }
+    if (status == NO_ERROR) {
+        for (IP_ADAPTER_ADDRESSES *a = list; a; a = a->Next) {
+            char name[BUFSIZ] = {0};
+            WideCharToMultiByte(CP_ACP, 0, a->FriendlyName, -1, name, sizeof(name), NULL, NULL);
+            for (IP_ADAPTER_UNICAST_ADDRESS *u = a->FirstUnicastAddress; u; u = u->Next) {
+                const struct sockaddr *src = u->Address.lpSockaddr;
+                if (!src || (src->sa_family != AF_INET && src->sa_family != AF_INET6)) continue;
+                aosl_ifaddrs_t *entry = aosl_hal_ifaddr_alloc (name);
+                if (!entry) {
+                    status = ERROR_NOT_ENOUGH_MEMORY;
+                    goto done;
+                }
+                conv_addr_to_aosl(src, entry->ifa_addr);
+                if (a->OperStatus == IfOperStatusUp) entry->ifa_flags |= AOSL_IFF_RUNNING;
+                if (a->IfType == IF_TYPE_SOFTWARE_LOOPBACK) entry->ifa_flags |= AOSL_IFF_LOOPBACK;
+                if (a->IfType == IF_TYPE_PPP) entry->ifa_flags |= AOSL_IFF_POINTOPOINT;
+                *tail = entry;
+                tail = &entry->ifa_next;
+            }
+        }
+    }
+done:
+    if (list) HeapFree(GetProcessHeap(), 0, list);
+    if (status != NO_ERROR && status != ERROR_NO_DATA) {
+        aosl_hal_freeifaddrs(head);
+        return -1;
+    }
+    *ifap = head;
+    return 0;
+}
+
+#endif

@@ -339,20 +339,6 @@ int aosl_hal_sk_set_nonblock(int sockfd)
 	return 0;
 }
 
-int aosl_hal_sk_get_local_ip(aosl_sockaddr_t *addr)
-{
-	struct netif *netif = netif_default;
-
-	if (netif == NULL || !netif_is_up(netif)) {
-		return -1;
-	}
-
-	addr->sa_family = AOSL_AF_INET;
-	addr->sa_port = 0;
-	addr->sin_addr = ip_2_ip4(&netif->ip_addr)->addr;
-	return 0;
-}
-
 int aosl_hal_sk_get_sockname(int sockfd, aosl_sockaddr_t *addr)
 {
 #if LWIP_IPV6

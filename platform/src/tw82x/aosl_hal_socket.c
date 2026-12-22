@@ -350,11 +350,6 @@ int aosl_hal_sk_set_nonblock(int sockfd)
   return 0;
 }
 
-int aosl_hal_sk_get_local_ip(aosl_sockaddr_t *addr)
-{
-  return -1;
-}
-
 int aosl_hal_sk_get_sockname(int sockfd, aosl_sockaddr_t *addr)
 {
 #if LWIP_IPV6

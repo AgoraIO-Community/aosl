@@ -355,43 +355,6 @@ int aosl_hal_sk_set_nonblock(int sockfd)
 	return 0;
 }
 
-int aosl_hal_sk_get_local_ip(aosl_sockaddr_t *addr)
-{
-	bool found = false;
-	const char *ifname = NULL;
-	aosl_def_rt_t def_rt = {0};
-	struct ifaddrs *if_addrs;
-
-	// Obtain the interface name of the default route with the highest priority
-	if (aosl_get_default_rt(&def_rt) == 0 || !aosl_rt_valid(&def_rt.IPv4)) {
-		return -1;
-	}
-	ifname = def_rt.IPv4.netif.if_name;
-
-	// Retrieve all interface information and match routing interfaces
-	getifaddrs(&if_addrs);
-	for (struct ifaddrs *ifa = if_addrs; (ifa); ifa = ifa->ifa_next) {
-		if (!ifa->ifa_addr) {
-			continue;
-		}
-		if (ifa->ifa_addr->sa_family != AF_INET) {
-			continue;
-		}
-		if (strncmp(ifa->ifa_name, ifname, 64)) {
-			continue;
-		}
-		found = true;
-		addr->sa_family = AOSL_AF_INET;
-		addr->sin_addr = ((struct sockaddr_in *)ifa->ifa_addr)->sin_addr.s_addr;
-		break;
-	}
-	if (if_addrs) {
-		freeifaddrs(if_addrs);
-	}
-
-	return found ? 0 : -1;
-}
-
 int aosl_hal_sk_get_sockname(int sockfd, aosl_sockaddr_t *addr)
 {
 	struct sockaddr_in6 com_addr = {0};
@@ -444,3 +407,66 @@ int aosl_hal_gethostbyname(const char *hostname, aosl_sockaddr_t *addrs, int add
 
 	return count;
 }
+
+#if AOSL_HAL_HAVE_GETIFADDRS
+#include <hal/aosl_hal_memory.h>
+#include <string.h>
+
+static aosl_ifaddrs_t *aosl_hal_ifaddr_alloc (const char *name)
+{
+    struct ifaddr_node {
+        aosl_ifaddrs_t iface;
+        aosl_sockaddr_t address;
+    };
+    size_t name_size = strlen(name) + 1;
+    struct ifaddr_node *node = aosl_hal_calloc(1, sizeof(*node) + name_size);
+    if (node == NULL)
+        return NULL;
+    node->iface.ifa_name = (char *)(node + 1);
+    memcpy(node->iface.ifa_name, name, name_size);
+    node->iface.ifa_addr = &node->address;
+    return &node->iface;
+}
+
+void aosl_hal_freeifaddrs(aosl_ifaddrs_t *ifa)
+{
+    while (ifa != NULL) {
+        aosl_ifaddrs_t *next = ifa->ifa_next;
+        aosl_hal_free(ifa);
+        ifa = next;
+    }
+}
+
+int aosl_hal_getifaddrs(aosl_ifaddrs_t **ifap)
+{
+    if (ifap == NULL) return -1;
+    *ifap = NULL;
+    aosl_ifaddrs_t *head = NULL;
+    aosl_ifaddrs_t **tail = &head;
+    struct ifaddrs *list;
+    int result = 0;
+    if (getifaddrs(&list) < 0) return -1;
+    for (struct ifaddrs *iface = list; iface; iface = iface->ifa_next) {
+        const struct sockaddr *src = iface->ifa_addr;
+        if (!src || (src->sa_family != AF_INET && src->sa_family != AF_INET6)) continue;
+        aosl_ifaddrs_t *entry = aosl_hal_ifaddr_alloc (iface->ifa_name);
+        if (!entry) {
+            result = -1;
+            break;
+        }
+        conv_addr_to_aosl(src, entry->ifa_addr);
+        if (iface->ifa_flags & IFF_RUNNING) entry->ifa_flags |= AOSL_IFF_RUNNING;
+        if (iface->ifa_flags & IFF_LOOPBACK) entry->ifa_flags |= AOSL_IFF_LOOPBACK;
+        if (iface->ifa_flags & IFF_POINTOPOINT) entry->ifa_flags |= AOSL_IFF_POINTOPOINT;
+        *tail = entry;
+        tail = &entry->ifa_next;
+    }
+    freeifaddrs(list);
+    if (result < 0) {
+        aosl_hal_freeifaddrs(head);
+        return -1;
+    }
+    *ifap = head;
+    return 0;
+}
+#endif

@@ -107,17 +107,43 @@ extern __aosl_api__ int aosl_bind_device (aosl_fd_t sockfd, const char *if_name)
  * @return             0 on success, <0 on failure
  **/
 extern __aosl_api__ int aosl_set_socket_dscp (aosl_fd_t sockfd, int af, int dscp);
-//extern __aosl_api__ int aosl_getsockname (aosl_fd_t sockfd, aosl_sockaddr_t *addr);
+
+/**
+ * @brief Set a socket to non-blocking mode.
+ * @param [in] fd  the socket fd
+ * @return         0 on success, <0 on failure
+ **/
+extern __aosl_api__ int aosl_set_nonblock(aosl_fd_t fd);
+
+#if AOSL_HAL_HAVE_GETIFADDRS
+/**
+ * @brief Get the local IPv4 and IPv6 interface addresses.
+ * @param [out] ifap  the list head, or NULL if the list is empty or the call fails
+ * @return            0 on success, -1 on failure
+ *
+ * The list contains one entry per address. Release it with aosl_freeifaddrs().
+ **/
+extern __aosl_api__ int aosl_getifaddrs(aosl_ifaddrs_t **ifap);
+
+/**
+ * @brief Free the interface addresses returned by aosl_getifaddrs().
+ * @param [in] ifa  the original list head, or NULL
+ **/
+extern __aosl_api__ void aosl_freeifaddrs(aosl_ifaddrs_t *ifa);
+
+#endif
 //extern __aosl_api__ int aosl_getpeername (aosl_fd_t sockfd, aosl_sockaddr_t *addr);
 //extern __aosl_api__ int aosl_getsockopt (aosl_fd_t sockfd, int level, int optname, void *optval, int *optlen);
 //extern __aosl_api__ int aosl_setsockopt (aosl_fd_t sockfd, int level, int optname, const void *optval, int optlen);
 /**
- * @brief Get the local socket address of a connected or bound socket.
+ * @brief Get the local address and port of a socket.
  * @param [in]  sockfd  the raw socket fd
- * @param [out] addr    pointer to receive the socket address
+ * @param [out] addr    the local address and port in network byte order
  * @return              0 on success, <0 on failure
+ *
+ * A socket bound to a wildcard address may report 0.0.0.0 or :: with its assigned port.
  **/
-extern __aosl_api__ int aosl_get_sockaddr(aosl_fd_t sockfd, aosl_sockaddr_t *addr);
+extern __aosl_api__ int aosl_get_sockname(aosl_fd_t sockfd, aosl_sockaddr_t *addr);
 
 /**
  * @brief Initiate an async TCP connection on the current mpq.
@@ -246,13 +272,13 @@ extern __aosl_api__ int aosl_mpq_add_stream_socket_on_q (aosl_mpq_t qid, aosl_fd
 extern __aosl_api__ isize_t aosl_send (aosl_fd_t sockfd, const void *buf, size_t len, int flags);
 
 /**
- * @brief Send data to a specific destination address.
+ * @brief Send one UDP datagram to a specific destination address.
  * @param [in] sockfd     the socket fd
  * @param [in] buf        the data buffer
  * @param [in] len        the number of bytes to send
  * @param [in] flags      send flags
  * @param [in] dest_addr  the destination address
- * @return                the number of bytes sent, or <0 on failure
+ * @return                len if the complete datagram was sent or queued, or <0 on failure
  **/
 extern __aosl_api__ isize_t aosl_sendto (aosl_fd_t sockfd, const void *buf, size_t len, int flags, const aosl_sockaddr_t *dest_addr);
 

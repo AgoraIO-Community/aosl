@@ -59,12 +59,24 @@ __export_in_so__ int aosl_bind (aosl_fd_t sockfd, const aosl_sockaddr_t *addr)
 	return aosl_hal_sk_bind (sockfd, addr);
 }
 
-#if 0
-__export_in_so__ int aosl_getsockname (aosl_fd_t sockfd, aosl_sockaddr_t *addr)
+__export_in_so__ int aosl_set_nonblock(aosl_fd_t fd)
 {
-	return aosl_hal_sk_getsockname (sockfd, addr);
+    return aosl_hal_sk_set_nonblock(fd);
 }
 
+#if AOSL_HAL_HAVE_GETIFADDRS
+__export_in_so__ void aosl_freeifaddrs(aosl_ifaddrs_t *ifa)
+{
+    aosl_hal_freeifaddrs(ifa);
+}
+
+__export_in_so__ int aosl_getifaddrs(aosl_ifaddrs_t **ifap)
+{
+    return aosl_hal_getifaddrs(ifap);
+}
+#endif
+
+#if 0
 __export_in_so__ int aosl_getpeername (aosl_fd_t sockfd, aosl_sockaddr_t *addr)
 {
 	return aosl_hal_sk_getpeername (sockfd, addr);
@@ -81,23 +93,11 @@ __export_in_so__ int aosl_setsockopt (aosl_fd_t sockfd, int level, int optname, 
 }
 #endif
 
-int aosl_get_sockaddr(aosl_fd_t sockfd, aosl_sockaddr_t *addr)
+__export_in_so__ int aosl_get_sockname(aosl_fd_t sockfd, aosl_sockaddr_t *addr)
 {
-	// get port
-	aosl_sockaddr_t sock_addr = {0};
-	if (aosl_hal_sk_get_sockname(sockfd, &sock_addr) < 0) {
+	if (addr == NULL)
 		return -1;
-	}
-	// get local ip
-	if (aosl_hal_sk_get_local_ip(addr)) {
-		return -1;
-	}
-	if (addr->sa_family != sock_addr.sa_family) {
-		return -1;
-	}
-	addr->sa_port = sock_addr.sa_port;
-
-	return 0;
+	return aosl_hal_sk_get_sockname(sockfd, addr);
 }
 
 struct recvfrom_args {
@@ -204,7 +204,7 @@ static isize_t __default_sendto (aosl_fd_t fd, const void *buf, size_t len, size
 		return aosl_hal_set_error(err);
 	}
 
-	return err;
+	return (size_t)err == len ? err : -AOSL_EMSGSIZE;
 }
 
 static __inline__ int __do_connect (aosl_fd_t sockfd, const aosl_sockaddr_t *dest_addr)
@@ -728,31 +728,26 @@ static isize_t ____sendto (struct iofd *f, const void *buf, size_t len, int flag
 	if (w_queue_space (&f->w_q) < len)
 		return -AOSL_EAGAIN;
 
-	if (f->w_q.head != NULL || (f->flags & IOFD_NOT_READY) != 0) {
-		err = 0;
-		goto __queue_it;
-	}
-	err = aosl_hal_sk_sendto (iofd_fobj (f)->fd, buf, len, flags, dest_addr);
-	if (err <= 0) {
-		return aosl_hal_set_error(err);
+	if (f->w_q.head == NULL && (f->flags & IOFD_NOT_READY) == 0) {
+		err = aosl_hal_sk_sendto (iofd_fobj (f)->fd, buf, len, flags, dest_addr);
+		if (err < 0)
+			return aosl_hal_set_error(err);
+		return (size_t)err == len ? err : -AOSL_EMSGSIZE;
 	}
 
-	if ((size_t)err < len) {
-__queue_it:
-		node = (w_buffer_t *)aosl_malloc (sizeof (w_buffer_t) + AOSL_I_ALIGN_PTR (len - err) + sizeof (struct sendto_args));
-		if (node == NULL)
-			return -AOSL_ENOMEM;
+	node = (w_buffer_t *)aosl_malloc (sizeof (*node) + AOSL_I_ALIGN_PTR (len) + sizeof (*args));
+	if (node == NULL)
+		return -AOSL_ENOMEM;
 
-		memcpy (node + 1, (char *)buf + err, len - err);
-		node->w_data = node + 1;
-		node->w_tail = (char *)(node + 1) + (len - err);
-		node->w_extra_size = sizeof (struct sendto_args);
-
-		args = (struct sendto_args *)AOSL_P_ALIGN_PTR (node->w_tail);
-		args->flags = flags;
-		memcpy (&args->addr, dest_addr, sizeof(args->addr));
-		w_queue_add (&f->w_q, node);
-	}
+	node->w_data = node + 1;
+	node->w_tail = (char *)node->w_data + len;
+	node->w_extra_size = sizeof (*args);
+	if (len != 0)
+		memcpy (node->w_data, buf, len);
+	args = (struct sendto_args *)AOSL_P_ALIGN_PTR (node->w_tail);
+	args->flags = flags;
+	args->addr.sa = *dest_addr;
+	w_queue_add (&f->w_q, node);
 
 	return len;
 }
