@@ -482,12 +482,10 @@ static int __create_and_attach_af_netlink (aosl_net_ev_func_t f, void *arg)
 		addr.nl_pid = 0;
 
 		if (bind (sk, (struct sockaddr *)&addr, sizeof addr) < 0) {
-			close (sk);
 			goto __close_sk;
 		}
 
 		if (aosl_mpq_add_dgram_socket (sk, 16384, __on_af_netlink_data, __on_af_netlink_event, 2, f, arg) < 0) {
-			close (sk);
 			goto __close_sk;
 		}
 
@@ -510,6 +508,7 @@ static void __on_af_netlink_event (int fd, int event, uintptr_t argc, uintptr_t 
 		void *arg = (void *)argv [1];
 
 		/* if an error encountered, recreate the socket */
+		af_netlink_fd = AOSL_INVALID_FD;
 		aosl_close (fd);
 		__create_and_attach_af_netlink (f, arg);
 	}

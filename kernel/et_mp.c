@@ -140,8 +140,7 @@ void os_mp_dispatch_epoll (struct mp_queue *q, aosl_poll_event_t *events, int ev
 		}
 
 		if (ev->events & AOSL_POLLERR) {
-			/* Close the fd when error or hup */
-			f_event_and_close (q, f, AOSL_IOFD_ERROR);
+			iofd_report_error (f, AOSL_IOFD_ERROR);
 			goto __put_f;
 		}
 
@@ -156,8 +155,7 @@ void os_mp_dispatch_epoll (struct mp_queue *q, aosl_poll_event_t *events, int ev
 		}
 
 		if (ev->events & AOSL_POLLHUP) {
-			/* Close the fd when error or hup */
-			f_event_and_close (q, f, AOSL_IOFD_HUP);
+			iofd_report_error (f, AOSL_IOFD_HUP);
 			goto __put_f;
 		}
 

@@ -150,7 +150,7 @@ extern void mpq_init_iofds (struct mp_queue *q);
 extern int make_fd_nb_clex (aosl_fd_t fd);
 extern void mpq_fini_iofds (struct mp_queue *q);
 
-extern void f_event_and_close (struct mp_queue *q, struct iofd *f, int iofd_err);
+extern void iofd_report_error (struct iofd *f, int iofd_err);
 
 
 /**

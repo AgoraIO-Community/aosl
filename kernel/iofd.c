@@ -94,7 +94,7 @@ int __iofd_read_data (struct mp_queue *q, struct iofd *f)
 				}
 
 				if (err < 0 || err > ((char *)f->r_tail - (char *)f->r_data)) {
-					f_event_and_close (q, f, (err < 0) ? err : -AOSL_EINVAL);
+					iofd_report_error (f, (err < 0) ? err : -AOSL_EINVAL);
 
 					if (err > 0)
 						err = -AOSL_EINVAL;
@@ -184,7 +184,7 @@ int __iofd_read_data (struct mp_queue *q, struct iofd *f)
 		f->flags |= AOSL_POLLIN;
 		if (err < 0) {
 			if (err != -AOSL_EAGAIN) {
-				f_event_and_close (q, f, err);
+				iofd_report_error (f, err);
 				return err;
 			}
 			break;
@@ -225,7 +225,7 @@ int __iofd_write_data (struct mp_queue *q, struct iofd *f)
 		f->flags |= AOSL_POLLOUT;
 		if (err < 0) {
 			if (err != -AOSL_EAGAIN) {
-				f_event_and_close (q, f, err);
+				iofd_report_error (f, err);
 				return err;
 			}
 			return 0;
@@ -281,7 +281,7 @@ static void __iofd_not_ready_timeout (aosl_timer_t timer, const aosl_ts_t *now_p
 
 	__iofd_get (f);
 	if (f->flags & IOFD_NOT_READY)
-		f_event_and_close (THIS_MPQ (), f, -AOSL_ETIMEDOUT);
+		iofd_report_error (f, -AOSL_ETIMEDOUT);
 
 	if (!aosl_mpq_timer_invalid (f->timer)) {
 		aosl_mpq_kill_timer (f->timer);
@@ -579,20 +579,12 @@ static int __this_q_close_f (struct mp_queue *q, struct iofd *f)
 	return err;
 }
 
-void f_event_and_close (struct mp_queue *q, struct iofd *f, int iofd_err)
+void iofd_report_error (struct iofd *f, int iofd_err)
 {
-	if (!aosl_fd_invalid (iofd_fobj (f)->fd)) {
-		if (f->event_f != NULL) {
-			/**
-			 * The callback function specified by event_f has the responsibility
-			 * to release the fd relative resources for the error cases.
-			 **/
-			f->event_f (iofd_fobj (f)->fd, iofd_err, f->argc, f->argv);
-		}
+	aosl_fd_t fd = iofd_fobj (f)->fd;
 
-		if (!aosl_fd_invalid (iofd_fobj (f)->fd))
-			__this_q_close_f (q, f);
-	}
+	if (!aosl_fd_invalid (fd) && f->event_f != NULL)
+		f->event_f (fd, iofd_err, f->argc, f->argv);
 }
 
 void mpq_fini_iofds (struct mp_queue *q)

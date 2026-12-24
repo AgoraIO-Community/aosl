@@ -64,32 +64,24 @@ typedef isize_t (*aosl_check_packet_t) (const void *data, size_t len, uintptr_t 
  **/
 typedef void (*aosl_fd_data_t) (void *data, size_t len, uintptr_t argc, uintptr_t argv []);
 
-/**
- * @brief The iofd event callback function type
- * Parameters:
- *      fd: the fd
- *   event: if <0, then indicates an error occurs, and the error number is '-event';
- *          if >=0, then indicates an event needs to be reported to application;
- *    argc: the args count when adding the fd
- *    argv: the args vector when adding the fd
- * Return value:
- *    None.
- **/
-/* event values when no error */
+/* MPQ fd events */
 #define AOSL_IOFD_READY_FOR_WRITING 1
-#define AOSL_IOFD_HUP 2
+#define AOSL_IOFD_HUP   -19999
 #define AOSL_IOFD_ERROR -20000
 
 /**
  * @brief The fd event callback function.
  * Parameters:
  *      fd: the fd itself
- *   event: the reporting event, values are as following:
- *         <0: an error occurs:
- *             [-19999 ~ -1]: OS error and '-event' indicates the OS error number;
- *                 <= -20000: SDK defined errors such as HUP etc;
+ *   event: negative for errors and hangups, nonnegative for readiness.
+ *          AOSL_IOFD_HUP identifies a hangup, AOSL_IOFD_ERROR a generic
+ *          I/O error. Other negative values carry the negated error number.
  *    argc: the args count passed in when adding the fd
  *    argv: the args vector passed in when adding the fd
+ * Ownership:
+ *    Errors and hangups only notify the owner. The owner must call aosl_close()
+ *    to unregister and close the fd, or aosl_mpq_del_fd() to detach it and
+ *    close it later. MPQ teardown closes any fds still registered on the queue.
  * Return value:
  *    None.
  **/
